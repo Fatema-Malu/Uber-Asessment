@@ -46,7 +46,8 @@
 3. For each of the next 3 hours, classify the forecast and run `rank_areas`
    for that weekday, hour and condition (memoised), plus the first non-dry hour
    later in the day for the "watch next" hint.
-4. `Decide` picks the largest expected gap and applies the thresholds:
+4. `Decide` picks the largest expected gap that clears the thresholds (falling
+   back to the largest gap overall, to explain a hold):
    - `reposition`: non-dry weather, ≥ 40 extra trips and ≥ 10 % above normal.
      Headline gives the area, the number of drivers (gap ÷ 2 trips per
      driver-hour) and the deadline.
@@ -72,3 +73,11 @@
   level and the risk list. Nothing silently falls back.
 - **Single binary.** The frontend is embedded, so `go run ./cmd/server` serves
   everything on one port, with no Node needed to run it.
+
+## Deployment
+
+Render builds the `Dockerfile` (see `render.yaml`) and runs the binary; the
+database is Neon Postgres. `DATABASE_URL` is set in the Render dashboard. On
+first start the server seeds empty tables from `data/`; afterwards it starts
+in about a second. The free tier sleeps when idle, so the first visit after a
+pause is slow.

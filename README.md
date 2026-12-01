@@ -15,11 +15,23 @@ three hours, and if so, where and how many?*
   run well above normal, the app says *move ~N drivers into X before 5 PM*.
   Otherwise it says *hold* and explains why, still with evidence.
 
-![Recommendation in simulated rain](docs/screenshots/reposition.png)
-
-| Hold (live, dry day) | Weather API down |
+| Act (simulated snow) | Hold (live weather, dry afternoon) |
 |---|---|
-| ![Hold](docs/screenshots/hold.png) | ![Unavailable](docs/screenshots/unavailable.png) |
+| ![Reposition recommendation](docs/screenshots/reposition.jpg) | ![Hold recommendation](docs/screenshots/hold.jpg) |
+
+### What the data says
+
+Learned from 74.5M trips (Nov 2025 to Oct 2026) joined to hourly weather, for a
+weekday afternoon:
+
+| Condition | Effect on demand vs a dry week, busiest areas | Usually triggers action? |
+|---|---|---|
+| Rain (≥ 0.5 mm/h) | +3 to +8 % | No: too small for the 10 % bar |
+| Snow | +5 to +17 % (largest in Lake View, Logan Square) | Sometimes, in neighbourhoods |
+| Extreme cold (≤ −10 °C) | +12 to +28 % | Yes, downtown and the near north side |
+
+So on most days the honest answer is *hold*. The app is built to say that
+clearly instead of inventing urgency.
 
 ## Run it
 
@@ -29,8 +41,8 @@ three hours, and if so, where and how many?*
 docker compose up --build
 ```
 
-Open http://localhost:8080. The first start seeds about 640k rows from `data/`,
-which takes a few seconds.
+Open http://localhost:8080. The first start seeds 608k rows from `data/`,
+which takes about 10 seconds.
 
 **Option B, Go plus any Postgres** (Go ≥ 1.25):
 
@@ -71,10 +83,13 @@ TEST_DATABASE_URL=postgres://... go test ./internal/store   # SQL test (rolled-b
 
 ```bash
 go run ./cmd/fetchdata -from 2025-11-01 -to 2026-11-01
+go run ./cmd/fetchdata -cached-only    # build the seed from whatever weeks are cached
 ```
 
-This pulls hourly aggregates week by week from Socrata (about 15 minutes) and the
-matching hourly weather from the Open-Meteo archive.
+This pulls hourly aggregates week by week from Socrata and the matching hourly
+weather from the Open-Meteo archive. It took 15 to 60 minutes depending on how
+loaded Socrata was. Finished weeks are cached in `data/.cache`, so it can be
+re-run. A week that times out is retried day by day.
 
 ## Docs
 
@@ -91,9 +106,9 @@ matching hourly weather from the Open-Meteo archive.
    city-wide effect when an area has few samples.
 3. **Expected** = normal × effect. **Gap** = expected − normal, ranked in SQL by
    absolute trips.
-4. **Act** if, within the next 3 hours, the weather is not dry and the top gap is
-   ≥ 40 trips/hour and ≥ 10 % above normal. Drivers = gap ÷ 2 trips per
-   driver-hour.
+4. **Act** on the biggest gap in the next 3 hours that clears both bars:
+   non-dry weather, ≥ 40 extra trips/hour and ≥ 10 % above normal.
+   Drivers = gap ÷ 2 trips per driver-hour.
 5. **Confidence** drops for thin or inconsistent weather history, an uncertain
    forecast, a cached forecast, volatile demand, holidays and stale data. Each
    reason is shown.
@@ -122,6 +137,10 @@ matching hourly weather from the Open-Meteo archive.
 - **Data quality:** the City rounds times to 15 minutes, hides some pickup
   areas for privacy (excluded), and publishes with a lag. The history ends
   2026-10-31.
+- **Five weeks are missing** (starting Mar 28, Aug 29, Sep 5, Sep 12 and Oct 10,
+  2026): Socrata timed out on them even for 6-hour queries. The SQL only counts
+  hours the data covers, so they reduce the sample size rather than bias it,
+  but late-summer baselines rest on fewer weeks.
 
 **Trade-offs made deliberately:**
 

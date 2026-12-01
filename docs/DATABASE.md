@@ -12,8 +12,8 @@ that is how the City publishes trip times. Weather is fetched with
 
 | Table | Grain | Rows (seed) | Purpose |
 |---|---|---|---|
-| `trips_hourly` | community area × hour | ~640k | Historical demand. PK `(community_area, hour_ts)`, index on `hour_ts`. |
-| `weather_hourly` | hour | 8,760 | Historical weather for central Chicago. Also the **calendar**: it has every hour, so it defines which hours exist. |
+| `trips_hourly` | community area × hour | 608,222 (74.5M trips) | Historical demand. PK `(community_area, hour_ts)`, index on `hour_ts`. |
+| `weather_hourly` | hour | 8,760 | Historical weather for central Chicago. Together with `trips_hourly` it defines the **calendar**: an hour counts if any area has trips in it. |
 | `recommendation_log` | one per served recommendation | grows | Audit trail: action, area, confidence, weather status, full JSON payload. |
 
 Why pre-aggregate trips? The raw TNP table has tens of millions of rows a year.
@@ -36,7 +36,10 @@ same thresholds (the two are kept side by side and documented as a pair).
 
 It is a chain of CTEs:
 
-1. **`slots`**: every historical hour with its weather condition.
+1. **`slots`**: every historical hour the trip data covers (any area has a
+   row; Chicago never has a city-wide zero), with its weather condition. Five
+   weeks Socrata wouldn't return are therefore skipped, not read as zero
+   demand.
 2. **`dense`**: `slots CROSS JOIN areas LEFT JOIN trips_hourly`, with
    `COALESCE(trips, 0)`. An hour where an area had no trips has *no row* in
    `trips_hourly`; without densifying, those zeros would vanish and quiet
@@ -59,9 +62,9 @@ It is a chain of CTEs:
    Percent lift would let a tiny area going from 4 to 8 trips outrank
    downtown going from 900 to 1,050.
 
-Go then applies the action thresholds (≥ 40 extra trips and ≥ 10 %) and builds
-the explanation. SQL does the aggregation, comparison and ranking; Go does the
-policy.
+Go then walks the ranking and picks the biggest gap that clears both action
+thresholds (≥ 40 extra trips and ≥ 10 %), and builds the explanation. SQL does
+the aggregation, comparison and ranking; Go does the policy.
 
 ### Other queries (`internal/store/store.go`)
 
@@ -73,15 +76,16 @@ policy.
 
 ### Performance
 
-`rank_areas` scans about 8.7k slots × 77 areas (~670k rows) and runs in about
-1 to 2 seconds on Neon's smallest compute. History doesn't change while the
-server runs, so results are memoised per `(weekday, hour, condition)`; after
-warm-up a request does no heavy SQL. With more history, the next step would be
-a materialised view of `norm`, refreshed on load.
+`rank_areas` densifies about 8k covered hours × 77 areas (~620k rows) and runs
+in 1.3 to 2.1 seconds on Neon's smallest compute. A cold request runs it for
+three hours (about 6 to 9 seconds). History doesn't change while the server
+runs, so results are memoised per `(weekday, hour, condition)`; a warm request
+takes about 0.3 seconds. With more history, the next step would be a
+materialised view of `norm`, refreshed on load.
 
 ## Testing
 
 `internal/store/rank_areas_test.go` creates a throwaway schema inside a
-transaction that is always rolled back, loads a six-row hand-computed fixture,
-and asserts the medians, zero-filling, raw and shrunk lift, ranking, dry-weather
-behaviour and the noise floor. Run with `TEST_DATABASE_URL` set.
+transaction that is always rolled back, loads a small hand-computed fixture,
+and asserts the medians, zero-filling, that an uncovered week is ignored, raw
+and shrunk lift, ranking, dry-weather behaviour and the noise floor. Run with `TEST_DATABASE_URL` set.

@@ -42,6 +42,14 @@ verified the results by running them.
   backend now returns a sentence fragment so the UI needs no string surgery;
   and the frontend became small reusable components (`Panel`, `Badge`, `Stat`,
   `BulletList`) composed by feature components.
+- **Hosting: Vercel → Render.** A first deploy to Vercel returned 404 because
+  Vercel expects static files plus serverless functions, not a long-running Go
+  server. The options were a Vercel-specific serverless entrypoint or a
+  container host. I chose Render with the existing Dockerfile: no extra code
+  path to maintain.
+- **Missing data: retry → accept the gap.** Socrata kept timing out on five
+  weeks, even for 6-hour queries. Instead of chasing perfect coverage, I chose
+  to ship 48 of 53 weeks and make the SQL robust to gaps.
 - **Dataset.** The brief suggests the 2018–2022 TNP dataset. Probing showed it
   ends in December 2022, and a newer City dataset (`6dvr-xwnh`, 2025 onward)
   runs to October 2026. We used the newer one so "normal" reflects current
@@ -49,15 +57,21 @@ verified the results by running them.
 
 ## How I reviewed and validated AI output
 
-- **Ran everything.** Every API was probed live before code depended on it, and
-  every component was built, vetted (`go vet`, `tsc`) and exercised in the
-  browser.
+- **Ran everything.** Every API was probed live before code depended on it.
+  Every package was built and vetted (`go vet`, `tsc`), and the app was run
+  against the real Neon database and checked in the browser for live, rain,
+  snow and cold scenarios.
 - **Hand-computed SQL fixture.** The SQL test's expected numbers (medians,
-  ratios, shrunk lift, the zero-filled 10th percentile) were worked out by hand
-  in the test's comment and checked against real Postgres, not against the
-  query's own output.
-- **Spot-checked data** against the source (row counts per week, totals) and
-  sanity-checked the learned weather effects for direction and size.
+  ratios, shrunk lift, the zero-filled 10th percentile, an ignored uncovered
+  week) were worked out by hand in the test's comment and checked against real
+  Postgres, not against the query's own output.
+- **Sanity-checked the data.** Every fetched week has a consistent ~12.9k
+  area-hours. The learned effects point the expected way and are plausible in
+  size: rain +3–8 %, snow up to +17 %, extreme cold up to +28 %.
+- **Exercised real scenarios.** Running simulated snow on real data exposed a
+  logic flaw: the engine only checked the top-ranked area, so when downtown
+  failed the percentage bar it held, even though Lake View cleared both bars.
+  It now picks the biggest gap that clears both, with a test for that case.
 - **Read the code for edge cases.** Review caught, for example, an index into
   an empty slice in the dry-weather branch of the first engine draft.
 
@@ -66,10 +80,14 @@ verified the results by running them.
 - **A SoQL function that doesn't exist.** The first aggregation query used
   `date_trunc_ymdh`; Socrata rejected it, and it was rewritten with
   `date_trunc_ymd` + `date_extract_hh`.
-- **Underestimated API cost.** Aggregating a week from the old dataset timed
-  out after 3 minutes. The fetch tool now goes week by week with retries and
-  fails loudly if any week is missing, rather than silently leaving a gap that
-  would bias baselines.
+- **Underestimated API cost, then an all-or-nothing fetch.** Aggregating a week
+  could take minutes. The first fetch tool failed loudly when any week was
+  missing, which was the right instinct, but it held results only in memory, so
+  two timeouts threw away 51 good weeks. It now caches each week on disk,
+  retries a failed week day by day, and can build the seed from cached weeks.
+- **Gaps read as zeros.** Densifying the calendar from the weather table would
+  have counted the missing weeks as zero trips and dragged baselines down. The
+  calendar is now "hours with any trips", and the test checks it.
 - **Time zones.** Postgres `TIMESTAMP` values come back as UTC-labelled wall
   times. Left alone they would display five or six hours off, so they are
   re-labelled as Chicago time in one place (`engine.wallClock`).
