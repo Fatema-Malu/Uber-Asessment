@@ -17,7 +17,8 @@ import (
 // It runs in a throwaway schema inside a transaction that is always rolled back,
 // so it is safe against any database. Set TEST_DATABASE_URL to run it.
 //
-// Fixture: six Mondays at 17:00 — four dry, two rainy — for two areas.
+// Fixture: six Mondays at 17:00 — four dry, two rainy — for two areas, plus a
+// seventh Monday with weather but no trips at all (a week missing from the seed).
 //
 //	area 1  dry 100,110,90,100 → median 100   rain 150,130 → ratios 1.5,1.3 → median 1.4
 //	area 2  dry 50,50,50,(no row = 0 trips)    rain 55,45   → ratios 1.1,0.9 → median 1.0
@@ -61,6 +62,7 @@ func TestRankAreas(t *testing.T) {
 	expect(t, "top area", float64(a1.Area), 1)
 	expect(t, "area 1 rank", float64(a1.Rank), 1)
 	expect(t, "area 1 typical", a1.TypicalTrips, 100)
+	expect(t, "area 1 dry weeks (uncovered week ignored)", float64(a1.BaselineN), 4)
 	expect(t, "area 1 raw lift", a1.AreaLiftRaw, 1.4)
 	expect(t, "city lift", a1.CityLift, 1.2)
 	expect(t, "area 1 shrunk lift", a1.Lift, 1.3)
@@ -106,6 +108,8 @@ func seedFixture(t *testing.T, tx pgx.Tx) {
 			mustExec(t, tx, "INSERT INTO trips_hourly (community_area, hour_ts, trips) VALUES (2, $1, $2)", ts, area2[i])
 		}
 	}
+	// A week missing from the seed: weather exists, no area has trips. It must be ignored, not read as zero demand.
+	mustExec(t, tx, "INSERT INTO weather_hourly (hour_ts, temp_c, precip_mm) VALUES ('2026-02-16 17:00', 10, 0)")
 }
 
 func mustExec(t *testing.T, tx pgx.Tx, sql string, args ...any) {

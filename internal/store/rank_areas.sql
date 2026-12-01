@@ -9,8 +9,10 @@
 --   $3 condition: dry|rain|snow|cold    $6 hour band (± hours) used to learn weather lift
 --
 -- Steps
---   1. slots    – every historical hour with its weather condition. weather_hourly has
---                 no gaps, so it acts as the calendar.
+--   1. slots    – every historical hour the trip data covers, with its weather condition.
+--                 An hour counts as covered if any area has trips in it (Chicago never has
+--                 a city-wide zero), so weeks missing from the seed are left out rather
+--                 than read as zero demand.
 --   2. dense    – slots × areas, LEFT JOIN trips, COALESCE 0. Without this, hours where
 --                 an area had zero trips would be missing and baselines would be inflated.
 --   3. norm     – typical (median) trips per area × weekday × hour, using DRY hours only,
@@ -23,16 +25,13 @@
 --                 expected = typical × lift and excess = expected − typical.
 --   7. RANK() areas by excess trips. Absolute trips, not %, so a quiet area going
 --      from 4→8 trips doesn't outrank downtown going from 900→1,050.
-WITH bounds AS (
-    SELECT min(hour_ts) AS lo, max(hour_ts) AS hi FROM trips_hourly
-),
-slots AS (
+WITH slots AS (
     SELECT w.hour_ts,
            EXTRACT(ISODOW FROM w.hour_ts)::int AS dow,
            EXTRACT(HOUR   FROM w.hour_ts)::int AS hr,
            weather_condition(w.precip_mm, w.snow_cm, w.temp_c) AS cond
-    FROM weather_hourly w, bounds b
-    WHERE w.hour_ts BETWEEN b.lo AND b.hi
+    FROM weather_hourly w
+    WHERE EXISTS (SELECT 1 FROM trips_hourly t WHERE t.hour_ts = w.hour_ts)
 ),
 areas AS (
     SELECT DISTINCT community_area FROM trips_hourly

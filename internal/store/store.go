@@ -85,13 +85,11 @@ type HourProfile struct {
 
 const areaProfileSQL = `
 -- Typical demand curve for one area on one weekday, per hour, dry hours only.
--- Hours with no trip row count as zero trips (calendar densified from weather_hourly).
-WITH bounds AS (
-    SELECT min(hour_ts) AS lo, max(hour_ts) AS hi FROM trips_hourly
-), slots AS (
+-- Covered hours with no trip row for this area count as zero trips (same calendar as rank_areas.sql).
+WITH slots AS (
     SELECT w.hour_ts, EXTRACT(HOUR FROM w.hour_ts)::int AS hr
-    FROM weather_hourly w, bounds b
-    WHERE w.hour_ts BETWEEN b.lo AND b.hi
+    FROM weather_hourly w
+    WHERE EXISTS (SELECT 1 FROM trips_hourly t WHERE t.hour_ts = w.hour_ts)
       AND EXTRACT(ISODOW FROM w.hour_ts) = $2
       AND weather_condition(w.precip_mm, w.snow_cm, w.temp_c) = 'dry'
 )
