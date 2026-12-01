@@ -1,0 +1,12 @@
+# Render blueprint: builds the Dockerfile and runs the Go server.
+# DATABASE_URL is entered in the Render dashboard (never committed).
+services:
+  - type: web
+    name: ops-control-room
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
