@@ -55,10 +55,11 @@
      to the next weather change to watch.
    - `insufficient_data`: no usable forecast. Refuses to guess but still shows
      the normal pattern.
-5. Confidence (high/medium/low) is penalty-based, and each penalty is a
-   sentence the operator can read. Risks combine situational ones (local
-   showers, holiday, stale forecast, simulation) with structural ones (no
-   supply data, censored demand, events).
+5. Confidence (High/Medium/Low) is penalty-based; each penalty is a short
+   sentence the operator can read, and none are listed when there are none.
+   Risks combine situational ones (local showers, holidays) with structural
+   ones (no supply data, unmet demand, events). A simulated or stale forecast
+   is flagged in a one-line `notice` above the headline.
 6. The response is written to `recommendation_log` (best effort) and returned.
 
 ## Design choices

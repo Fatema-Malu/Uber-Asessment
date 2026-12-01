@@ -39,9 +39,9 @@ verified the results by running them.
   stripping "Stand down if" off a backend sentence). I asked for clean,
   non-redundant, modular code. The engine was split into types, decision,
   explanation and evidence files; caching became one generic `memo` type; the
-  backend now returns a sentence fragment so the UI needs no string surgery;
-  and the frontend became small reusable components (`Panel`, `Badge`, `Stat`,
-  `BulletList`) composed by feature components.
+  backend now returns finished sentences so the UI does no string surgery;
+  and the frontend became small reusable components (`Section`, `FigureRow`,
+  `NumberedList`) composed by feature components.
 - **UI: generic dashboard → a designed product.** The first UI was typical
   generated output: rounded cards, coloured status pills, long explanatory
   paragraphs, and display text hard-coded in components. I rejected it. It is

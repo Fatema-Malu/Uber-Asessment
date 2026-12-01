@@ -15,8 +15,15 @@ three hours, and if so, where and how many?*
   hour, and how much each area's demand moved in past rain, snow and extreme cold.
 - **Live context** (Open-Meteo forecast) says what the next hours will look like.
 - The two combine into an expected demand per area. If one area is forecast to
-  run well above normal, the app says *move ~N drivers into X before 5 PM*.
-  Otherwise it says *hold* and explains why, still with evidence.
+  run well above normal, the app says *move N drivers into X* and gives the
+  deadline. Otherwise it says *hold* and explains why, still with evidence.
+
+**Data sources.** Mobility: [Chicago TNP Trips (2025–)](https://data.cityofchicago.org/d/6dvr-xwnh),
+aggregated per community area and hour and committed in `data/`. Live API:
+[Open-Meteo forecast](https://open-meteo.com/en/docs), called on every
+recommendation. The Open-Meteo *archive* is used only offline by
+`cmd/fetchdata` to build the historical weather seed; it is not called at
+runtime.
 
 | Act (simulated snow) | Hold (live weather, dry afternoon) |
 |---|---|
@@ -78,8 +85,8 @@ TEST_DATABASE_URL=postgres://... go test ./internal/store   # SQL test (rolled-b
 
 | Test | What it protects |
 |---|---|
-| `engine/decide_test.go` | Business rules: rank by absolute gap, act/hold thresholds, low confidence on thin evidence, refusing to recommend without weather. |
-| `store/rank_areas_test.go` | The core SQL against a hand-computed fixture: medians, zero-filling missing hours, raw and shrunk lift, ranking, noise floor. |
+| `engine/decide_test.go` | Business rules: rank by absolute gap, act/hold thresholds, picking a runner-up that clears both bars when the leader doesn't, low confidence on thin evidence, refusing to recommend without weather. |
+| `store/rank_areas_test.go` | The core SQL against a hand-computed fixture: medians, zero-filling missing hours, ignoring weeks the data doesn't cover, raw and shrunk lift, ranking, noise floor. |
 | `weather/client_test.go` | External API failure handling: 500, malformed JSON, misaligned arrays, timeout, recent vs too-old cache. |
 
 ### Refreshing the data (optional)
@@ -94,11 +101,33 @@ weather from the Open-Meteo archive. It took 15 to 60 minutes depending on how
 loaded Socrata was. Finished weeks are cached in `data/.cache`, so it can be
 re-run. A week that times out is retried day by day.
 
+## Architecture at a glance
+
+One Go binary (`net/http`, `pgx`) serves the JSON API and the embedded React +
+TypeScript build. `GET /api/recommendation` fetches the Open-Meteo forecast,
+runs the ranking SQL for each of the next 3 hours (memoised), passes the
+results to a pure `Decide` function that returns exactly one recommendation,
+logs it, and returns it. The frontend renders only what the API sends.
+Postgres runs on Neon in production and in Docker locally. Details:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Database at a glance
+
+Three tables: `trips_hourly` (demand per community area × hour),
+`weather_hourly` (historical weather per hour), and `recommendation_log`
+(audit trail), plus a `weather_condition()` SQL function. The core query,
+[`rank_areas.sql`](internal/store/rank_areas.sql), uses CTEs to densify the
+hourly calendar, `percentile_cont` for dry-weather baselines, learns each
+area's weather lift with shrinkage toward the city average, and ranks areas
+with `RANK() OVER` by expected extra trips. Schema in
+[`internal/db/migrations`](internal/db/migrations); walkthrough in
+[docs/DATABASE.md](docs/DATABASE.md).
+
 ## Docs
 
-- [Architecture](docs/ARCHITECTURE.md): packages, request flow, design choices
+- [Architecture](docs/ARCHITECTURE.md): packages, request flow, design choices, deployment
 - [Database and SQL](docs/DATABASE.md): schema, the ranking query step by step
-- [AI use](docs/AI_USE.md)
+- [AI use](docs/AI_USE.md): tools, accepted and rejected suggestions, validation, challenges
 
 ## How the recommendation works
 
@@ -118,7 +147,8 @@ re-run. A week that times out is retried day by day.
 
 ## Assumptions, trade-offs and known limitations
 
-**What could make the recommendation wrong** (also shown in the app):
+**What could make the recommendation incorrect, incomplete or misleading**
+(the key ones are also shown in the app, under "Could be wrong if"):
 
 - **No supply data.** The public data has completed trips only. If drivers are
   already plentiful in the area, the action isn't needed. A real deployment
@@ -135,8 +165,9 @@ re-run. A week that times out is retried day by day.
   slot. With 12 months of history a winter Monday and a summer Monday share
   one normal.
 - **Fixed thresholds** (40 trips, 10 %, 2 trips/driver-hour) are reasonable
-  guesses, not calibrated against incentive cost. They are in one `Config`
-  struct and returned in the API for transparency.
+  guesses, not calibrated against incentive cost. They live in one `Config`
+  struct (`internal/engine/types.go`) and are shown in the app's footer, as the
+  API's `rules` line.
 - **Data quality:** the City rounds times to 15 minutes, hides some pickup
   areas for privacy (excluded), and publishes with a lag. The history ends
   2026-10-31.
