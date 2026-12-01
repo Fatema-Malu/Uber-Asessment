@@ -39,7 +39,7 @@ func Decide(in Input) Recommendation {
 			"No live or recent weather forecast.")
 	}
 
-	best, top := strongestGap(in.Window)
+	best, top, act := pick(in.Config, in.Window)
 	if top == nil {
 		return insufficient(rec, "not enough history for the coming hours",
 			fmt.Sprintf("No community area reaches the noise floor of %d typical trips/hour at this time of week.", in.Config.MinTypicalTrips),
@@ -51,23 +51,34 @@ func Decide(in Input) Recommendation {
 	rec.Confidence = confidence(in, best, top)
 	rec.Risks = append(situationalRisks(in, best, top), rec.Risks...)
 
-	if shouldAct(in.Config, best, top) {
+	if act {
 		return reposition(rec, in, best, top)
 	}
 	return hold(rec, in, best, top)
 }
 
-// strongestGap finds the hour and area with the largest expected excess trips.
-func strongestGap(window []HourOutlook) (*HourOutlook, *store.AreaScore) {
-	var best *HourOutlook
-	var top *store.AreaScore
+// pick returns the largest expected gap (hour and area) that clears both action
+// thresholds, with act=true. If none does, it returns the largest gap overall,
+// with act=false, so a hold can explain what came closest.
+func pick(cfg Config, window []HourOutlook) (*HourOutlook, *store.AreaScore, bool) {
+	var actHour, gapHour *HourOutlook
+	var actScore, gapScore *store.AreaScore
 	for i := range window {
 		h := &window[i]
-		if len(h.Scores) > 0 && (top == nil || h.Scores[0].ExcessTrips > top.ExcessTrips) {
-			best, top = h, &h.Scores[0]
+		for j := range h.Scores {
+			s := &h.Scores[j]
+			if gapScore == nil || s.ExcessTrips > gapScore.ExcessTrips {
+				gapHour, gapScore = h, s
+			}
+			if shouldAct(cfg, h, s) && (actScore == nil || s.ExcessTrips > actScore.ExcessTrips) {
+				actHour, actScore = h, s
+			}
 		}
 	}
-	return best, top
+	if actScore != nil {
+		return actHour, actScore, true
+	}
+	return gapHour, gapScore, false
 }
 
 func shouldAct(cfg Config, h *HourOutlook, s *store.AreaScore) bool {
@@ -100,7 +111,7 @@ func reposition(rec Recommendation, in Input, h *HourOutlook, s *store.AreaScore
 		fmt.Sprintf("Forecast for %s: %s (%.1f mm precipitation, %s chance).", at, ConditionLabel(h.Condition), h.Forecast.PrecipMM, probText(h.Forecast.PrecipProbPct)),
 		fmt.Sprintf("Normal for a %s at this hour: %.0f trips (most weeks %.0f–%.0f, %d dry weeks observed).", h.Time.Format("Monday"), s.TypicalTrips, s.P10Trips, s.P90Trips, s.BaselineN),
 		fmt.Sprintf("Learned %s effect for %s: %+.0f%% from %d past hours near this time (city-wide %+.0f%%).", h.Condition, area.Name, lift, s.LiftSamples, liftPct(s.CityLift)),
-		fmt.Sprintf("Largest gap of any area in the next %d hours, ranked by extra trips rather than %% so small areas don't crowd out busy ones.", in.Config.WindowHours),
+		fmt.Sprintf("Largest gap in the next %d hours among areas clearing both bars (≥ %.0f extra trips and ≥ %.0f%%), ranked by extra trips so small areas don't crowd out busy ones.", in.Config.WindowHours, in.Config.MinExcessTrips, in.Config.MinLiftPct),
 		fmt.Sprintf("At ~%.0f trips per driver-hour, covering the gap needs about %d drivers.", in.Config.TripsPerDriverHour, rec.ExtraDrivers),
 	}
 	rec.StandDown = fmt.Sprintf("the %s drops out of the forecast for %s on the next refresh, or live supply in %s is already above normal.", h.Condition, at, area.Name)

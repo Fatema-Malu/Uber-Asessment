@@ -46,6 +46,13 @@ func TestDecide(t *testing.T) {
 			wantAction: ActionReposition, wantArea: 32, wantDrivers: 50, wantLevel: "high",
 		},
 		{
+			name:    "top gap fails the % bar but a runner-up clears both → reposition the runner-up",
+			weather: live,
+			// area 8: +7% on 1200 = +84 trips (fails 10%); area 6: +15% on 330 = +49.5 trips (passes both).
+			window:     []HourOutlook{hour(1, CondSnow, score(8, 1200, 1.07, 60), score(6, 330, 1.15, 60))},
+			wantAction: ActionReposition, wantArea: 6, wantDrivers: 25, wantLevel: "high",
+		},
+		{
 			name:       "dry window → hold, even though some area is always busiest",
 			weather:    live,
 			window:     []HourOutlook{hour(1, CondDry, score(8, 900, 1.0, 0)), hour(2, CondDry, score(8, 950, 1.0, 0))},
