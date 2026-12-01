@@ -49,6 +49,7 @@ func main() {
 	out := flag.String("out", "data", "output directory")
 	workers := flag.Int("workers", 4, "concurrent weekly trip queries")
 	skipTrips := flag.Bool("skip-trips", false, "only refresh weather")
+	cachedOnly := flag.Bool("cached-only", false, "build trips from cached weeks only; skip (and report) weeks that are not cached")
 	flag.Parse()
 
 	start, err := time.Parse("2006-01-02", *from)
@@ -61,10 +62,12 @@ func main() {
 	must(os.MkdirAll(*out, 0o755))
 
 	ctx := context.Background()
-	client := &http.Client{Timeout: 6 * time.Minute}
+	client := &http.Client{Timeout: 3 * time.Minute}
 
 	if !*skipTrips {
-		rows := fetchTrips(ctx, client, start, end, *workers)
+		cacheDir := filepath.Join(*out, ".cache")
+		must(os.MkdirAll(cacheDir, 0o755))
+		rows := fetchTrips(ctx, client, start, end, *workers, cacheDir, *cachedOnly)
 		must(writeTrips(filepath.Join(*out, "trips_hourly.csv.gz"), rows))
 		log.Printf("trips: wrote %d hourly area rows", len(rows))
 	}
@@ -85,18 +88,21 @@ type tripRow struct {
 	AvgMiles float64
 }
 
-func fetchTrips(ctx context.Context, c *http.Client, start, end time.Time, workers int) []tripRow {
-	type week struct{ from, to time.Time }
-	var weeks []week
-	for d := start; d.Before(end); d = d.AddDate(0, 0, 7) {
-		t := d.AddDate(0, 0, 7)
-		if t.After(end) {
-			t = end
-		}
-		weeks = append(weeks, week{d, t})
-	}
+type window struct{ from, to time.Time }
 
-	jobs := make(chan week)
+// split cuts [start, end) into consecutive windows of at most `days` days.
+func split(start, end time.Time, days int) []window {
+	var out []window
+	for d := start; d.Before(end); d = d.AddDate(0, 0, days) {
+		out = append(out, window{d, minTime(d.AddDate(0, 0, days), end)})
+	}
+	return out
+}
+
+// fetchTrips downloads every week concurrently. Finished weeks are cached in
+// cacheDir, so a re-run after a failure only fetches what is still missing.
+func fetchTrips(ctx context.Context, c *http.Client, start, end time.Time, workers int, cacheDir string, cachedOnly bool) []tripRow {
+	jobs := make(chan window)
 	var mu sync.Mutex
 	var all []tripRow
 	var wg sync.WaitGroup
@@ -107,28 +113,36 @@ func fetchTrips(ctx context.Context, c *http.Client, start, end time.Time, worke
 		go func() {
 			defer wg.Done()
 			for wk := range jobs {
-				rows, err := withRetry(4, func() ([]tripRow, error) { return fetchTripWeek(ctx, c, wk.from, wk.to) })
+				label := wk.from.Format("2006-01-02")
+				path := filepath.Join(cacheDir, "trips-"+label+".csv.gz")
+				rows, err := readTrips(path)
+				if err != nil && !cachedOnly {
+					rows, err = fetchWeek(ctx, c, wk, path)
+				}
 				mu.Lock()
 				if err != nil {
-					failed = append(failed, wk.from.Format("2006-01-02"))
-					log.Printf("week %s FAILED: %v", wk.from.Format("2006-01-02"), err)
+					failed = append(failed, label)
+					log.Printf("week %s FAILED: %v", label, err)
 				} else {
 					all = append(all, rows...)
-					log.Printf("week %s: %d rows", wk.from.Format("2006-01-02"), len(rows))
+					log.Printf("week %s: %d rows", label, len(rows))
 				}
 				mu.Unlock()
 			}
 		}()
 	}
-	for _, wk := range weeks {
+	for _, wk := range split(start, end, 7) {
 		jobs <- wk
 	}
 	close(jobs)
 	wg.Wait()
 
-	if len(failed) > 0 {
-		// Fail loudly: a silently missing week would bias every baseline that includes it.
-		log.Fatalf("%d weeks failed (%s); re-run", len(failed), strings.Join(failed, ","))
+	switch {
+	case len(failed) > 0 && cachedOnly:
+		// Safe to skip: the analytical SQL only counts hours the trip data covers.
+		log.Printf("WARNING: %d weeks not cached and left out: %s", len(failed), strings.Join(failed, ","))
+	case len(failed) > 0:
+		log.Fatalf("%d weeks failed (%s); re-run to fetch only those, or use -cached-only to skip them", len(failed), strings.Join(failed, ","))
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].HourTS != all[j].HourTS {
@@ -139,7 +153,25 @@ func fetchTrips(ctx context.Context, c *http.Client, start, end time.Time, worke
 	return all
 }
 
-func fetchTripWeek(ctx context.Context, c *http.Client, from, to time.Time) ([]tripRow, error) {
+// fetchWeek downloads one week and caches it at path. Socrata sometimes times
+// out aggregating a busy week, so a failed week is retried as seven one-day queries.
+func fetchWeek(ctx context.Context, c *http.Client, wk window, path string) ([]tripRow, error) {
+	rows, err := withRetry(2, func() ([]tripRow, error) { return fetchTripWindow(ctx, c, wk.from, wk.to) })
+	if err != nil {
+		log.Printf("week %s: %v; retrying day by day", wk.from.Format("2006-01-02"), err)
+		rows = nil
+		for _, day := range split(wk.from, wk.to, 1) {
+			dayRows, err := withRetry(3, func() ([]tripRow, error) { return fetchTripWindow(ctx, c, day.from, day.to) })
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, dayRows...)
+		}
+	}
+	return rows, writeTrips(path, rows)
+}
+
+func fetchTripWindow(ctx context.Context, c *http.Client, from, to time.Time) ([]tripRow, error) {
 	q := url.Values{}
 	q.Set("$select", "pickup_community_area, date_trunc_ymd(trip_start_timestamp) AS d, "+
 		"date_extract_hh(trip_start_timestamp) AS h, count(*) AS trips, avg(fare) AS avg_fare, avg(trip_miles) AS avg_miles")
@@ -206,6 +238,34 @@ func writeTrips(path string, rows []tripRow) error {
 		}
 		return nil
 	})
+}
+
+func readTrips(path string) ([]tripRow, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := csv.NewReader(gz).ReadAll()
+	if err != nil || len(recs) == 0 {
+		return nil, fmt.Errorf("read %s: %v", path, err)
+	}
+	rows := make([]tripRow, 0, len(recs)-1)
+	for _, r := range recs[1:] {
+		area, err1 := strconv.Atoi(r[0])
+		n, err2 := strconv.Atoi(r[2])
+		fare, err3 := strconv.ParseFloat(r[3], 64)
+		miles, err4 := strconv.ParseFloat(r[4], 64)
+		if err := errors.Join(err1, err2, err3, err4); err != nil {
+			return nil, fmt.Errorf("read %s: %w", path, err)
+		}
+		rows = append(rows, tripRow{Area: area, HourTS: r[1], Trips: n, AvgFare: fare, AvgMiles: miles})
+	}
+	return rows, nil
 }
 
 // ---------- weather ----------
@@ -333,6 +393,13 @@ func deref(s []*float64, i int) float64 {
 }
 
 func f1(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
 
 func must(err error) {
 	if err != nil {
