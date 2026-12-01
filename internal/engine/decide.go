@@ -120,8 +120,12 @@ func reposition(rec Recommendation, in Input, h *HourOutlook, s *store.AreaScore
 		{Label: "Weather effect", Value: signedPct(lift), Note: fmt.Sprintf("%d similar hours", s.LiftSamples)},
 		{Label: "Confidence", Value: rec.Confidence.Level},
 	}
+	forecast := fmt.Sprintf("Forecast for %s: %s", at, ConditionLabel(h.Condition))
+	if isWet(h.Condition) { // precipitation chance means nothing for extreme cold
+		forecast += fmt.Sprintf(", %s chance", probText(h.Forecast.PrecipProbPct))
+	}
 	rec.Why = []string{
-		fmt.Sprintf("Forecast for %s: %s, %s chance.", at, ConditionLabel(h.Condition), probText(h.Forecast.PrecipProbPct)),
+		forecast + ".",
 		fmt.Sprintf("A normal %s at %s sees %s trips (%s–%s over %d weeks).", h.Time.Format("Monday"), at, num(s.TypicalTrips), num(s.P10Trips), num(s.P90Trips), s.BaselineN),
 		fmt.Sprintf("%s has lifted %s by %.0f%% across %d similar hours (city-wide %s).", capitalize(ConditionLabel(h.Condition)), area.Name, lift, s.LiftSamples, signedPct(liftPct(s.CityLift))),
 		fmt.Sprintf("Largest gap that clears both bars: %.0f+ extra trips and %.0f%%+.", in.Config.MinExcessTrips, in.Config.MinLiftPct),
