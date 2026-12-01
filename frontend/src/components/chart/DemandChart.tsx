@@ -37,13 +37,13 @@ export function DemandChart({ profile, expected }: Props) {
   return (
     <div className="chart">
       <ul className="legend">
-        <li><span className="swatch swatch-band" />Normal range (10th–90th pct) and median</li>
-        <li><span className="swatch swatch-expected" />Expected with forecast</li>
+        <li><span className="swatch swatch-band" />Typical, 10th–90th percentile</li>
+        <li><span className="swatch swatch-expected" />Expected</li>
       </ul>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Typical trips per hour with expected demand for the next hours">
         {ticks.map((t) => (
           <g key={t}>
-            <line className="grid" x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} />
+            <line className="gridline"x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} />
             <text className="axis" x={M.left - 6} y={y(t)} dy="0.32em" textAnchor="end">{trips(t)}</text>
           </g>
         ))}
@@ -67,10 +67,10 @@ export function DemandChart({ profile, expected }: Props) {
       {hovered && (
         <div className="tooltip" style={{ left: `${(x(hovered.hour) / W) * 100}%` }}>
           <strong>{hourLabel(hovered.hour)}</strong>
-          <span>Median {trips(hovered.p50)} trips</span>
+          <span>Typical {trips(hovered.p50)}</span>
           <span>Range {trips(hovered.p10)}–{trips(hovered.p90)}</span>
-          {hoveredExpected && <span>Expected {trips(hoveredExpected.trips)}</span>}
-          <span className="muted">{hovered.samples} dry weeks</span>
+          {hoveredExpected && <span className="tooltip-accent">Expected {trips(hoveredExpected.trips)}</span>}
+          <span className="muted">{hovered.samples} weeks</span>
         </div>
       )}
     </div>

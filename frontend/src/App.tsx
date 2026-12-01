@@ -1,44 +1,48 @@
 import { useState } from "react";
-import type { Scenario } from "./lib/api";
 import { useRecommendation } from "./hooks/useRecommendation";
-import { Header } from "./components/Header";
-import { StatusBanner } from "./components/StatusBanner";
-import { DecisionCard } from "./components/DecisionCard";
-import { EvidencePanel } from "./components/EvidencePanel";
-import { UncertaintyPanel } from "./components/UncertaintyPanel";
-import { ForecastStrip } from "./components/ForecastStrip";
-import { CandidatesTable } from "./components/CandidatesTable";
-import { Footer } from "./components/Footer";
+import { Masthead } from "./components/Masthead";
+import { Decision } from "./components/Decision";
+import { Reasoning } from "./components/Reasoning";
+import { Timetable } from "./components/Timetable";
+import { AreaTable } from "./components/AreaTable";
+import { Colophon } from "./components/Colophon";
+import { Section } from "./components/ui/Section";
+import { DemandChart } from "./components/chart/DemandChart";
+import { ProfileTable } from "./components/chart/ProfileTable";
 
 export default function App() {
-  const [scenario, setScenario] = useState<Scenario>("");
-  const { data: rec, error, loading, refresh } = useRecommendation(scenario);
+  const [scenario, setScenario] = useState("");
+  const { data: rec, error, loading } = useRecommendation(scenario);
+  const ev = rec?.evidence;
 
   return (
-    <div className="page">
-      <Header
-        scenario={scenario}
-        onScenario={setScenario}
-        onRefresh={refresh}
-        loading={loading}
-        status={rec?.evidence.weather_status}
-        generatedAt={rec?.generated_at}
-      />
-      {error && <div className="banner banner-unavailable" role="alert">Could not load the recommendation: {error}</div>}
-      {!rec && !error && <p className="muted loading">Loading the current recommendation…</p>}
-      {rec && (
-        <main className="layout">
-          <StatusBanner evidence={rec.evidence} />
-          <DecisionCard rec={rec} />
-          <div className="columns">
-            <EvidencePanel rec={rec} />
-            <UncertaintyPanel rec={rec} />
+    <div className={`page${loading && rec ? " is-loading" : ""}`}>
+      <Masthead rec={rec} scenario={scenario} onScenario={setScenario} />
+      {error && <p className="state" role="alert">{error}</p>}
+      {!rec && !error && <p className="state">Loading…</p>}
+      {rec && ev && (
+        <main>
+          <Decision rec={rec} />
+          <div className="grid">
+            <div className="stack">
+              {ev.profile && ev.profile_title && (
+                <Section title="Demand" meta={ev.profile_title}>
+                  <DemandChart profile={ev.profile} expected={ev.profile_expected ?? []} />
+                  <ProfileTable profile={ev.profile} expected={ev.profile_expected ?? []} />
+                </Section>
+              )}
+              <Section title="Next hours">
+                <Timetable hours={ev.window} />
+              </Section>
+              {ev.candidates.length > 0 && (
+                <Section title="Areas ranked">
+                  <AreaTable rows={ev.candidates} />
+                </Section>
+              )}
+            </div>
+            <Reasoning rec={rec} />
           </div>
-          <div className="columns">
-            <ForecastStrip hours={rec.evidence.window} live={rec.evidence.weather_status !== "unavailable"} />
-            <CandidatesTable rows={rec.evidence.candidates} selectedId={rec.area?.id} />
-          </div>
-          <Footer rec={rec} />
+          <Colophon sources={rec.sources} rules={rec.rules} />
         </main>
       )}
     </div>

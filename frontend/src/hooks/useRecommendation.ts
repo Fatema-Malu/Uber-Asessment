@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { fetchRecommendation, type Recommendation, type Scenario } from "../lib/api";
+import { fetchRecommendation, type Recommendation } from "../lib/api";
 
 const REFRESH_MS = 5 * 60 * 1000; // the forecast itself only updates every ~15 minutes
 
@@ -9,8 +9,8 @@ interface State {
   loading: boolean;
 }
 
-/** Loads the recommendation for a scenario and refreshes it periodically. */
-export function useRecommendation(scenario: Scenario) {
+/** Loads the recommendation for a scenario ("" = live) and refreshes it periodically. */
+export function useRecommendation(scenario: string) {
   const [state, setState] = useState<State>({ loading: true });
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
