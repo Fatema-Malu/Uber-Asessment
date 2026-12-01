@@ -1,0 +1,7 @@
+.env
+node_modules/
+*.exe
+/bin/
+frontend/node_modules/
+.claude/
+*.tsbuildinfo
