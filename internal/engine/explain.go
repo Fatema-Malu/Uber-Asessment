@@ -7,10 +7,19 @@ import (
 	"github.com/Fatema-Malu/Uber-Asessment/internal/weather"
 )
 
-// confidence starts at "high" and loses a level for each weakness in the evidence
-// behind this specific recommendation. Every penalty comes with a plain reason.
+// scenarios are the weather options the operator can switch between.
+var scenarios = []Option{
+	{Value: "", Label: "Live forecast"},
+	{Value: CondRain, Label: "Simulate rain"},
+	{Value: CondSnow, Label: "Simulate snow"},
+	{Value: CondCold, Label: "Simulate extreme cold"},
+	{Value: CondDry, Label: "Simulate dry"},
+}
+
+// confidence starts at High and drops a level for each weakness in the evidence
+// behind this recommendation. Each weakness is listed; strengths are not.
 func confidence(in Input, h *HourOutlook, s *store.AreaScore) Confidence {
-	var reasons []string
+	reasons := []string{}
 	penalty := 0
 	add := func(points int, format string, args ...any) {
 		penalty += points
@@ -20,35 +29,31 @@ func confidence(in Input, h *HourOutlook, s *store.AreaScore) Confidence {
 	if h.Condition != CondDry {
 		switch {
 		case s.LiftSamples < 10:
-			add(2, "Only %d past %s hours for this area near this time; the effect is mostly borrowed from the city-wide average.", s.LiftSamples, h.Condition)
+			add(2, "Only %d similar hours on record; the effect is mostly the city average.", s.LiftSamples)
 		case s.LiftSamples < 30:
-			add(1, "Moderate evidence: %d past %s hours for this area.", s.LiftSamples, h.Condition)
+			add(1, "%d similar hours on record.", s.LiftSamples)
 		}
 		if s.LiftP25 <= 1 {
-			add(1, "In at least a quarter of past %s hours this area was not busier than normal.", h.Condition)
+			add(1, "In a quarter of similar hours, demand here was not above normal.")
 		}
 		if isWet(h.Condition) && h.Forecast.PrecipProbPct >= 0 && h.Forecast.PrecipProbPct < in.Config.MinPrecipProbPct {
-			add(1, "Forecast is uncertain: %.0f%% chance of precipitation.", h.Forecast.PrecipProbPct)
+			add(1, "Only a %.0f%% chance of precipitation.", h.Forecast.PrecipProbPct)
 		}
 	}
 	if s.BaselineN < 8 {
-		add(1, "Thin baseline: only %d comparable dry weeks.", s.BaselineN)
+		add(1, "Only %d comparable weeks of history.", s.BaselineN)
 	}
 	if s.TypicalTrips > 0 && (s.P90Trips-s.P10Trips)/s.TypicalTrips > 1 {
-		add(1, "Demand at this hour swings widely from week to week.")
+		add(1, "Demand at this hour swings widely week to week.")
 	}
 	if in.Weather.Status == weather.StatusCached {
-		add(1, "Using a cached forecast because the live refresh failed.")
+		add(1, "Forecast is from an earlier refresh.")
 	}
 	if name := Holiday(h.Time); name != "" {
-		add(1, "%s: holiday demand differs from the ordinary weeks in the baseline.", name)
+		add(1, "%s isn't an ordinary week.", name)
 	}
 	if days := int(in.Now.Sub(in.History.To).Hours() / 24); days > in.Config.StaleHistoryDays {
-		add(1, "Historical data ends %d days ago; demand levels may have drifted.", days)
-	}
-
-	if len(reasons) == 0 {
-		reasons = []string{"Plenty of comparable history, a consistent weather effect and a live forecast."}
+		add(1, "History ends %d days ago.", days)
 	}
 	return Confidence{Level: levelFor(penalty), Reasons: reasons}
 }
@@ -56,49 +61,57 @@ func confidence(in Input, h *HourOutlook, s *store.AreaScore) Confidence {
 func levelFor(penalty int) string {
 	switch {
 	case penalty >= 3:
-		return "low"
+		return "Low"
 	case penalty >= 1:
-		return "medium"
+		return "Medium"
 	default:
-		return "high"
+		return "High"
 	}
 }
 
 // situationalRisks depend on this recommendation's hour, weather and data source.
 func situationalRisks(in Input, h *HourOutlook, s *store.AreaScore) []Risk {
 	var risks []Risk
-	if in.Weather.Status == weather.StatusSimulated {
-		risks = append(risks, Risk{"high", "Simulated scenario",
-			"The weather in this view was chosen for a what-if check. Do not act on it."})
-	}
 	if isWet(h.Condition) {
-		risks = append(risks, Risk{"high", "The weather may miss this neighbourhood",
-			fmt.Sprintf("One forecast point covers the whole city, and showers are local: %s could stay dry while another area gets wet. Re-check the forecast before incentives start.", AreaName(s.Area))})
+		risks = append(risks, Risk{"Local weather",
+			fmt.Sprintf("One forecast point covers the city; %s may stay dry.", AreaName(s.Area))})
 	}
 	if name := Holiday(h.Time); name != "" {
-		risks = append(risks, Risk{"high", name + " is not in the baseline",
-			"Holiday demand follows its own pattern (airport surges, nightlife, closures). Treat the normal range as a rough guide."})
-	}
-	if in.Weather.Status == weather.StatusCached {
-		risks = append(risks, Risk{"medium", "Forecast is not fresh",
-			fmt.Sprintf("Live refresh failed (%s). Showing the forecast fetched at %s.", in.Weather.Error, in.Weather.FetchedAt.Format("3:04 PM"))})
+		risks = append(risks, Risk{name, "Holiday demand follows its own pattern."})
 	}
 	return risks
 }
 
 // structuralRisks are limits of the approach itself; always shown.
-func structuralRisks(hist store.HistoryInfo) []Risk {
+func structuralRisks() []Risk {
 	return []Risk{
-		{"high", "We see demand, not supply",
-			"The public dataset only has completed trips. If drivers are already plentiful in the area, no action is needed; check live supply before paying incentives."},
-		{"medium", "Completed trips understate true demand",
-			"When riders can't find a car the request never becomes a trip, so past weather spikes may have been capped by supply and the real effect could be larger."},
-		{"medium", "Events and closures are not modelled",
-			"Concerts, games, conventions and road closures can swamp a weather effect in either direction."},
-		{"low", "History window and data quality",
-			fmt.Sprintf("Baselines use %s to %s. The City rounds trip times to 15 minutes and hides some pickup areas for privacy; those trips are excluded.",
-				hist.From.Format("Jan 2, 2006"), hist.To.Format("Jan 2, 2006"))},
+		{"No supply data", "Trips show demand only. Check live driver supply before paying incentives."},
+		{"Unmet demand", "Requests that never became trips aren't recorded, so real effects may be larger."},
+		{"Events", "Games, concerts and closures can outweigh the weather."},
 	}
+}
+
+// notice explains a non-live weather source; empty when the forecast is live.
+func notice(f weather.Forecast) string {
+	switch f.Status {
+	case weather.StatusSimulated:
+		return "Simulated weather. Not a live forecast."
+	case weather.StatusCached:
+		return "Live forecast unavailable. Using the " + f.FetchedAt.Format("3:04 PM") + " forecast."
+	case weather.StatusUnavailable:
+		return "Live forecast unavailable."
+	}
+	return ""
+}
+
+func sources(h store.HistoryInfo) string {
+	return fmt.Sprintf("Chicago TNP trips, %s – %s · %s trips across %d community areas · Open-Meteo forecast",
+		h.From.Format("Jan 2006"), h.To.Format("Jan 2006"), compact(float64(h.TotalTrips)), h.Areas)
+}
+
+func rules(c Config) string {
+	return fmt.Sprintf("Act when an area expects %.0f+ extra trips an hour and %.0f%%+ above normal within %d hours. Drivers assume %.0f trips per driver-hour.",
+		c.MinExcessTrips, c.MinLiftPct, c.WindowHours, c.TripsPerDriverHour)
 }
 
 func isWet(cond string) bool { return cond == CondRain || cond == CondSnow }

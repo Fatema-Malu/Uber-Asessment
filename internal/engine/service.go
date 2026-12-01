@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Fatema-Malu/Uber-Asessment/internal/store"
@@ -153,7 +154,8 @@ func (s *Service) attachProfile(ctx context.Context, rec *Recommendation, window
 		s.log.Warn("area profile failed", "err", err)
 		return
 	}
-	rec.Evidence.Profile, rec.Evidence.ProfileArea, rec.Evidence.ProfileDay = prof, &area, day.Format("Monday")
+	rec.Evidence.Profile = prof
+	rec.Evidence.ProfileTitle = area.Name + " on a typical " + day.Format("Monday")
 	rec.Evidence.ProfileExpected = expectedFor(area.ID, window)
 }
 
@@ -163,7 +165,7 @@ func expectedFor(area int, window []HourOutlook) []ExpectedPoint {
 	for _, h := range window {
 		for _, sc := range h.Scores {
 			if sc.Area == area {
-				out = append(out, ExpectedPoint{Time: h.Time, Hour: h.Time.Hour(), Trips: sc.ExpectedTrips, Condition: h.Condition})
+				out = append(out, ExpectedPoint{Time: h.Time, Hour: h.Time.Hour(), Trips: sc.ExpectedTrips})
 				break
 			}
 		}
@@ -173,7 +175,7 @@ func expectedFor(area int, window []HourOutlook) []ExpectedPoint {
 
 // audit records what was recommended. Never fails the request.
 func (s *Service) audit(ctx context.Context, rec Recommendation) {
-	e := store.LogEntry{Action: rec.Action, Confidence: rec.Confidence.Level, WeatherStatus: string(rec.Evidence.WeatherStatus), Payload: rec}
+	e := store.LogEntry{Action: rec.Action, Confidence: strings.ToLower(rec.Confidence.Level), WeatherStatus: string(rec.Evidence.WeatherStatus), Payload: rec}
 	if len(rec.Evidence.Window) > 0 {
 		e.TargetHour = rec.Evidence.Window[0].Time
 	}

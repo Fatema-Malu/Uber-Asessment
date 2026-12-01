@@ -46,9 +46,9 @@ func ConditionLabel(c string) string {
 	case CondSnow:
 		return "snow"
 	case CondCold:
-		return "extreme cold (≤ −10 °C)"
+		return "extreme cold"
 	default:
-		return "dry, mild weather"
+		return "dry"
 	}
 }
 
