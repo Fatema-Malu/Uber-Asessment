@@ -1,5 +1,8 @@
 # Operations Control Room
 
+**Live:** https://uber-asessment.onrender.com (free tier; the first visit after
+idle takes about 30–50 s to wake).
+
 A small web app that tells a Chicago ride-hail marketplace operator **the single
 most important action to take right now**: why it matters, the evidence, and
 what could make it wrong.

@@ -42,6 +42,13 @@ verified the results by running them.
   backend now returns a sentence fragment so the UI needs no string surgery;
   and the frontend became small reusable components (`Panel`, `Badge`, `Stat`,
   `BulletList`) composed by feature components.
+- **UI: generic dashboard → a designed product.** The first UI was typical
+  generated output: rounded cards, coloured status pills, long explanatory
+  paragraphs, and display text hard-coded in components. I rejected it. It is
+  now one theme, a "dispatch ledger" (warm paper, ink, hairline rules, a serif
+  headline, monospaced figures, one signal colour, no badges). The backend now
+  owns every displayed string (headline, figures, notices, scenario options,
+  sources and rules), and the copy was cut to short, plain lines.
 - **Hosting: Vercel → Render.** A first deploy to Vercel returned 404 because
   Vercel expects static files plus serverless functions, not a long-running Go
   server. The options were a Vercel-specific serverless entrypoint or a

@@ -34,7 +34,7 @@
 | `internal/engine` | `Decide` (pure business rules), `Service` (I/O orchestration), confidence and risk explanations. |
 | `internal/httpapi` | JSON endpoints and the SPA file server. |
 | `web` | `go:embed` of the built frontend. |
-| `frontend` | React + TypeScript (Vite). Small presentational components over one data hook. |
+| `frontend` | React + TypeScript (Vite). Small presentational components over one data hook; it renders only what the API sends (headline, figures, notices, options, sources and rules). |
 
 ## Request flow
 
