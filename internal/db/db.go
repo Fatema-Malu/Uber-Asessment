@@ -107,25 +107,28 @@ func seedTable(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, table,
 	if _, err := r.Read(); err != nil { // header
 		return fmt.Errorf("seed %s header: %w", table, err)
 	}
-	var rows [][]any
-	for line := 2; ; line++ {
+
+	// Stream CSV rows straight into COPY; nothing is held in memory.
+	line := 1
+	next := func() ([]any, error) {
+		line++
 		rec, err := r.Read()
 		if errors.Is(err, io.EOF) {
-			break
+			return nil, nil
 		}
 		if err != nil {
-			return fmt.Errorf("seed %s line %d: %w", table, line, err)
+			return nil, fmt.Errorf("line %d: %w", line, err)
 		}
 		vals, err := parse(rec)
 		if err != nil {
-			return fmt.Errorf("seed %s line %d: %w", table, line, err)
+			return nil, fmt.Errorf("line %d: %w", line, err)
 		}
-		rows = append(rows, vals)
+		return vals, nil
 	}
 	start := time.Now()
-	n, err := pool.CopyFrom(ctx, pgx.Identifier{table}, cols, pgx.CopyFromRows(rows))
+	n, err := pool.CopyFrom(ctx, pgx.Identifier{table}, cols, pgx.CopyFromFunc(next))
 	if err != nil {
-		return fmt.Errorf("seed %s copy: %w", table, err)
+		return fmt.Errorf("seed %s: %w", table, err)
 	}
 	// Fresh statistics so the planner picks good plans for the analytical queries.
 	if _, err := pool.Exec(ctx, "ANALYZE "+pgx.Identifier{table}.Sanitize()); err != nil {
