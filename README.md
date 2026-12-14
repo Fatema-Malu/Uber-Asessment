@@ -21,7 +21,12 @@ three hours, and if so, where and how many?*
 **Data sources.** Mobility: [Chicago TNP Trips (2025–)](https://data.cityofchicago.org/d/6dvr-xwnh),
 aggregated per community area and hour and committed in `data/`. Live API:
 [Open-Meteo forecast](https://open-meteo.com/en/docs), called on every
-recommendation. The Open-Meteo *archive* is used only offline by
+recommendation. Open-Meteo's free tier limits requests per IP address, and
+shared cloud hosts such as Render can exceed it through other apps' traffic
+(it answers `429 Daily API request limit exceeded`), so the server
+automatically falls back to the [MET Norway](https://api.met.no/) forecast,
+which is limited per app instead. The page footer names the service that
+answered. The Open-Meteo *archive* is used only offline by
 `cmd/fetchdata` to build the historical weather seed; it is not called at
 runtime.
 
@@ -37,7 +42,7 @@ weekday afternoon:
 | Condition | Effect on demand vs a dry week, busiest areas | Usually triggers action? |
 |---|---|---|
 | Rain (≥ 0.5 mm/h) | +3 to +8 % | No: too small for the 10 % bar |
-| Snow | +5 to +17 % (largest in Lake View, Logan Square) | Sometimes, in neighbourhoods |
+| Snow | +5 to +23 % (largest in Hyde Park and Lake View) | Sometimes, in neighbourhoods |
 | Extreme cold (≤ −10 °C) | +12 to +28 % | Yes, downtown and the near north side |
 
 So on most days the honest answer is *hold*. The app is built to say that

@@ -43,6 +43,7 @@ type Hour struct {
 // Forecast is the client's answer.
 type Forecast struct {
 	Status    Status    `json:"status"`
+	Source    string    `json:"source,omitempty"` // which service answered
 	FetchedAt time.Time `json:"fetched_at,omitempty"`
 	Hours     []Hour    `json:"hours,omitempty"`
 	Error     string    `json:"error,omitempty"` // why live data is missing, if it is
@@ -53,9 +54,14 @@ type Provider interface {
 	Forecast(ctx context.Context) Forecast
 }
 
+// Client asks Open-Meteo first. Open-Meteo's free tier limits requests per IP
+// address, and shared cloud hosts (like Render) can hit that limit through other
+// tenants' traffic, so MET Norway (limited per app, not per IP) is the backup.
 type Client struct {
-	BaseURL  string
-	HTTP     *http.Client
+	BaseURL   string // Open-Meteo
+	BackupURL string // MET Norway; empty disables the backup
+	UserAgent string // MET Norway requires apps to identify themselves
+	HTTP      *http.Client
 	Loc      *time.Location
 	Lat, Lon float64
 	Hours    int           // forecast hours to request
@@ -70,8 +76,10 @@ type Client struct {
 
 func NewClient(loc *time.Location) *Client {
 	return &Client{
-		BaseURL:  "https://api.open-meteo.com/v1/forecast",
-		HTTP:     &http.Client{Timeout: 4 * time.Second},
+		BaseURL:   "https://api.open-meteo.com/v1/forecast",
+		BackupURL: "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+		UserAgent: "ControlRoom/1.0 github.com/Fatema-Malu/Uber-Asessment",
+		HTTP:      &http.Client{Timeout: 4 * time.Second},
 		Loc:      loc,
 		Lat:      41.8781,
 		Lon:      -87.6298,
@@ -94,20 +102,24 @@ func (c *Client) Forecast(ctx context.Context) Forecast {
 	}
 	c.mu.Unlock()
 
-	var err error
-	for attempt := 0; attempt <= c.Retries; attempt++ {
-		var hours []Hour
-		if hours, err = c.fetch(ctx); err == nil {
-			f := Forecast{Status: StatusLive, FetchedAt: now, Hours: hours}
-			c.mu.Lock()
-			c.lastGood = &f
-			c.mu.Unlock()
-			return f
-		}
-		if ctx.Err() != nil {
-			break
+	var errs []error
+	for _, src := range c.sources() {
+		for attempt := 0; attempt <= c.Retries; attempt++ {
+			hours, err := src.fetch(ctx)
+			if err == nil {
+				f := Forecast{Status: StatusLive, Source: src.name, FetchedAt: now, Hours: hours}
+				c.mu.Lock()
+				c.lastGood = &f
+				c.mu.Unlock()
+				return f
+			}
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 	}
+	err := errors.Join(errs...)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -118,6 +130,20 @@ func (c *Client) Forecast(ctx context.Context) Forecast {
 		return f
 	}
 	return Forecast{Status: StatusUnavailable, Error: err.Error()}
+}
+
+type source struct {
+	name  string
+	fetch func(context.Context) ([]Hour, error)
+}
+
+// sources lists the forecast services to try, in order.
+func (c *Client) sources() []source {
+	s := []source{{"Open-Meteo", c.fetch}}
+	if c.BackupURL != "" {
+		s = append(s, source{"MET Norway", c.fetchMetNo})
+	}
+	return s
 }
 
 func (c *Client) fetch(ctx context.Context) ([]Hour, error) {

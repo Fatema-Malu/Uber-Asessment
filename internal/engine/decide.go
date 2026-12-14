@@ -24,7 +24,7 @@ func Decide(in Input) Recommendation {
 		Confidence:  Confidence{Reasons: []string{}},
 		Notice:      notice(in.Weather),
 		Risks:       structuralRisks(),
-		Sources:     sources(in.History),
+		Sources:     sources(in.History, in.Weather),
 		Rules:       rules(in.Config),
 		Scenarios:   scenarios,
 		Evidence: Evidence{

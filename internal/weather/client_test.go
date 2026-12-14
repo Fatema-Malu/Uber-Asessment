@@ -24,13 +24,17 @@ func TestForecastFailureHandling(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		handler   http.HandlerFunc
-		primed    bool // a good forecast was fetched earlier
+		handler   http.HandlerFunc // Open-Meteo stand-in
+		backup    http.HandlerFunc // MET Norway stand-in; nil means the backup is down too
+		primed    bool             // a good forecast was fetched earlier
 		staleBy   time.Duration
 		want      Status
 		wantHours int
+		wantSrc   string
 	}{
-		{name: "healthy", handler: respond(200, goodBody), want: StatusLive, wantHours: 2},
+		{name: "healthy", handler: respond(200, goodBody), want: StatusLive, wantHours: 2, wantSrc: "Open-Meteo"},
+		{name: "rate limited, backup answers", handler: respond(429, `{"reason":"Daily API request limit exceeded"}`), backup: respond(200, metNoBody), want: StatusLive, wantHours: 2, wantSrc: "MET Norway"},
+		{name: "rate limited, backup down too", handler: respond(429, "limit"), backup: respond(500, "boom"), want: StatusUnavailable},
 		{name: "server error, no cache", handler: respond(500, "boom"), want: StatusUnavailable},
 		{name: "malformed json", handler: respond(200, `{"hourly":`), want: StatusUnavailable},
 		{name: "misaligned arrays", handler: respond(200, `{"hourly":{"time":["2026-12-01T17:00"],"temperature_2m":[],"precipitation":[]}}`), want: StatusUnavailable},
@@ -45,6 +49,14 @@ func TestForecastFailureHandling(t *testing.T) {
 			c := NewClient(loc)
 			c.HTTP = &http.Client{Timeout: 50 * time.Millisecond}
 			c.Now = func() time.Time { return now }
+
+			backup := tc.backup
+			if backup == nil {
+				backup = respond(503, "down")
+			}
+			bsrv := httptest.NewServer(backup)
+			defer bsrv.Close()
+			c.BackupURL = bsrv.URL
 
 			if tc.primed {
 				good := httptest.NewServer(respond(200, goodBody))
@@ -67,12 +79,24 @@ func TestForecastFailureHandling(t *testing.T) {
 			if len(f.Hours) != tc.wantHours {
 				t.Fatalf("hours = %d, want %d", len(f.Hours), tc.wantHours)
 			}
+			if tc.wantSrc != "" && f.Source != tc.wantSrc {
+				t.Fatalf("source = %q, want %q", f.Source, tc.wantSrc)
+			}
 			if tc.want != StatusLive && f.Error == "" {
 				t.Fatal("a degraded forecast must explain why")
 			}
 		})
 	}
 }
+
+// metNoBody is a trimmed MET Norway response: two hourly steps, then a
+// 6-hourly step without per-hour data, which must be skipped.
+const metNoBody = `{"properties":{"timeseries":[
+  {"time":"2026-12-01T23:00:00Z","data":{"instant":{"details":{"air_temperature":-2.0}},
+   "next_1_hours":{"summary":{"symbol_code":"lightsnow"},"details":{"precipitation_amount":0.8}}}},
+  {"time":"2026-12-02T00:00:00Z","data":{"instant":{"details":{"air_temperature":-2.4}},
+   "next_1_hours":{"summary":{"symbol_code":"cloudy"},"details":{"precipitation_amount":0.0}}}},
+  {"time":"2026-12-02T06:00:00Z","data":{"instant":{"details":{"air_temperature":-3.0}}}}]}}`
 
 func respond(status int, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {

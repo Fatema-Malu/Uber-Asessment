@@ -104,9 +104,16 @@ func notice(f weather.Forecast) string {
 	return ""
 }
 
-func sources(h store.HistoryInfo) string {
-	return fmt.Sprintf("Chicago TNP trips, %s – %s · %s trips across %d community areas · Open-Meteo forecast",
-		h.From.Format("Jan 2006"), h.To.Format("Jan 2006"), compact(float64(h.TotalTrips)), h.Areas)
+func sources(h store.HistoryInfo, f weather.Forecast) string {
+	forecast := "no live forecast"
+	switch {
+	case f.Status == weather.StatusSimulated:
+		forecast = "simulated weather"
+	case f.Source != "":
+		forecast = f.Source + " forecast"
+	}
+	return fmt.Sprintf("Chicago TNP trips, %s – %s · %s trips across %d community areas · %s",
+		h.From.Format("Jan 2006"), h.To.Format("Jan 2006"), compact(float64(h.TotalTrips)), h.Areas, forecast)
 }
 
 func rules(c Config) string {
