@@ -121,6 +121,7 @@ type Risk struct {
 
 type Evidence struct {
 	WeatherStatus   weather.Status      `json:"weather_status"`
+	WeatherError    string              `json:"weather_error,omitempty"` // why the forecast isn't live, for debugging
 	FetchedAt       time.Time           `json:"weather_fetched_at"`
 	Window          []WindowHour        `json:"window"`
 	Candidates      []Candidate         `json:"candidates"`

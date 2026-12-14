@@ -29,6 +29,7 @@ func Decide(in Input) Recommendation {
 		Scenarios:   scenarios,
 		Evidence: Evidence{
 			WeatherStatus: in.Weather.Status,
+			WeatherError:  in.Weather.Error,
 			FetchedAt:     in.Weather.FetchedAt,
 			Window:        windowHours(in.Window, in.Weather.Status != weather.StatusUnavailable),
 			Candidates:    []Candidate{},

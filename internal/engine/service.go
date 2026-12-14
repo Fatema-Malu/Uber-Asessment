@@ -73,7 +73,11 @@ func wallClock(t time.Time, loc *time.Location) time.Time {
 
 func (s *Service) forecast(ctx context.Context, scenario string, now time.Time) (weather.Forecast, error) {
 	if scenario == "" {
-		return s.weather.Forecast(ctx), nil
+		fc := s.weather.Forecast(ctx)
+		if fc.Status != weather.StatusLive {
+			s.log.Warn("live forecast not available", "status", fc.Status, "err", fc.Error)
+		}
+		return fc, nil
 	}
 	fc, ok := Simulate(scenario, now, 24)
 	if !ok {
